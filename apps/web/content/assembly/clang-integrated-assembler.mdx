@@ -1,0 +1,73 @@
+---
+title: clang runs GNU as to assemble your C++
+slug: clang-integrated-assembler
+kind: true-false
+difficulty: medium
+order: 10
+tags: [toolchain, clang, llvm, assembler]
+authors: [msohail22]
+choices:
+  - text: "True"
+  - text: "False"
+    correct: true
+---
+
+## Description
+
+You compile a file and get an object file:
+
+```
+clang++ -c foo.cpp -o foo.o
+```
+
+True or false: clang generates assembly text, then hands it to `/usr/bin/as`,
+the GNU assembler, which produces `foo.o`.
+
+<Choices />
+
+<Answer>
+
+False. No assembler process runs at all. Ask the driver what it would invoke:
+
+```
+$ clang -c foo.c -### 2>&1 | grep -cE '"/usr/bin/as"|"-cc1as"'
+0
+```
+
+`-###` prints the exact subprocess command lines and runs nothing, so it answers
+"who gets called" with no side effects. The count is zero.
+
+LLVM assembles in-process. Code generation ends at `MCInst`, and two different
+writers hang off that one point:
+
+```
+         ... -> MachineInstr -> MCInst
+                                  |
+         -S  -> MCAsmStreamer ----+----> foo.s   text, for you
+         -c  -> MCObjectStreamer -+----> foo.o   bytes, for the linker
+```
+
+So `-S` and `-c` are not two stages of one pipeline. They are two renderings of
+the same instruction stream. That is why `-masm=intel` changes what you read and
+can never change what the compiler does.
+
+The trap is assuming the pipeline still looks like the 1990s one, where `cc1`
+wrote a `.s` file and `as` turned it into a `.o`. GCC still works that way.
+Clang skips the text entirely unless you ask for it.
+
+Text does get assembled in two cases:
+
+```
+clang -c foo.s                        → clang -cc1as, the integrated assembler
+clang -c -fno-integrated-as foo.cpp   → /usr/bin/as, real binutils
+```
+
+`-cc1as` is a clang subprocess, not binutils, and it reads GAS syntax. So a
+hand-written `.s` file still needs `.intel_syntax noprefix` for Intel mnemonics,
+and the GNU `as` manual is still the right reference for directives.
+
+One check that looks like proof and is not: `which as` prints `/usr/bin/as`, and
+`as --version` prints a version. Both only say GNU `as` is installed. Neither
+says clang calls it.
+
+</Answer>
